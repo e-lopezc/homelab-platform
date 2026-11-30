@@ -1,0 +1,37 @@
+# Alert runbooks
+
+## Dead-man: no heartbeat from the cluster (healthchecks.io)
+
+**Means:** no Watchdog heartbeat for ~10 min. The cluster can't report its own
+death, so this fires from outside when the host, a VM, or the monitoring stack is down.
+
+**Check in order, stop at the first failure:**
+
+| Check | If it fails |
+|---|---|
+| Home internet up? | ISP outage; cluster may be fine. Wait, confirm on healthchecks.io. |
+| Proxmox host up, `qm list` all `running`? | Power on host (VMs have `onboot`) or `qm start <vmid>`. |
+| `kubectl get nodes` | Any `NotReady` → `kubectl describe node <node>` (Conditions), then [Node procedure](#node-procedure). |
+| `kubectl -n monitoring get pods -o wide` | Prometheus/Alertmanager not `Running` → `kubectl -n monitoring describe pod <pod>`, `kubectl -n monitoring logs <pod> -c <container>`. Alertmanager stays stuck on a dead node until it returns. |
+| All pass | Delivery broken → `kubectl -n monitoring logs alertmanager-kube-prometheus-stack-alertmanager-0 -c alertmanager \| grep -i webhook`, then check the healthchecks.io dashboard. |
+
+**Done when:** healthchecks.io is "up" and ntfy sends the recovery.
+
+## Node procedure
+
+Used by the dead-man entry and `KubeNodeNotReady`: the VM is running but the
+node isn't reporting. Service is `k3s` on the server, `k3s-agent` on agents.
+
+**On the node (`ssh ubuntu@<node>`), in order:**
+
+| Check | If it fails |
+|---|---|
+| `systemctl status k3s-agent` | Stopped or crash-looping → `journalctl -u k3s-agent --since "30 min ago"` for the reason. Don't restart yet. |
+| `df -h /` | Disk full → `sudo du -xh -d1 /var/lib/rancher/k3s \| sort -h` (PVCs live under `storage/`, images under `agent/`). |
+| `free -m`, `journalctl -k \| grep -i oom` | Memory exhausted → the OOM line names the process; check its pod's limits. |
+| `curl -k https://<server>:6443/ping` | No `pong` → API server unreachable; if the server is down, `KubeAPIDown` fires too. |
+
+**Fix:** clear the cause, then `sudo systemctl restart k3s-agent`.
+No cause found → `sudo reboot` the VM.
+
+**Done when:** `kubectl get nodes` shows `Ready` and the alert resolves.
