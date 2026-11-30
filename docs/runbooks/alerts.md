@@ -17,6 +17,14 @@ death, so this fires from outside when the host, a VM, or the monitoring stack i
 
 **Done when:** healthchecks.io is "up" and ntfy sends the recovery.
 
+## KubeNodeNotReady
+
+**Means:** a node has been `NotReady` for 15 min while the monitoring stack is
+still up: the VM runs, but the node stopped reporting. A whole VM dying is
+caught by the dead-man instead. Cordoned nodes don't fire, so drain before maintenance.
+
+→ [Node procedure](#node-procedure)
+
 ## Node procedure
 
 Used by the dead-man entry and `KubeNodeNotReady`: the VM is running but the
