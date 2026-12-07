@@ -33,11 +33,42 @@ fire this (that's `KubeNodeNotReady`). All nodes down takes Prometheus with them
 
 | Check | If it fails |
 |---|---|
+| `curl -k https://<server>:6443/ping` | No `pong` → it's an API outage (agents return `401`); follow [KubeAPIInstanceUnreachable](#kubeapiinstanceunreachable). |
 | `kubectl get nodes` | Any `NotReady` → [Node procedure](#node-procedure). |
 | Prometheus UI → Status → Targets, filter `kubelet` | Error text names the cause: `401/403` → scrape auth/RBAC; `x509` → kubelet serving cert; timeout → network path to `:10250`. |
 | Last change: `flux get kustomizations`, k3s version on nodes | Started after a k3s upgrade or Flux change → revert that change. |
 
 **Done when:** kubelet targets are `UP` and the alert resolves.
+
+## KubeAPIInstanceUnreachable
+
+**Means:** Prometheus can't reach the API server for 15 min. One server, so the
+API is down: no `kubectl`, no Flux. Running pods keep running.
+
+**On the server (`ssh ubuntu@<server>`), in order:**
+
+| Check | If it fails |
+|---|---|
+| `systemctl status k3s` | Stopped → `journalctl -u k3s --since "30 min ago"` for the reason, then `sudo systemctl start k3s`. |
+| `df -h /`, `free -m` | Disk or memory exhausted → [Node procedure](#node-procedure) rows 2–3. |
+| VM not reachable at all | `qm status <vmid>` on the Proxmox host; `qm start <vmid>`. |
+
+**After recovery:** Flux controllers, kube-state-metrics and cert-manager
+crash-loop for up to ~6 min (they lost their leases). Expected; wait, don't restart them.
+`KubeletDown` may also have fired: agents answer Prometheus `401` while the API is down.
+
+**Done when:** `kubectl get nodes` works, `flux get kustomizations` all `Ready`.
+
+## KubeAPIDown
+
+**Means:** the API server target is **gone** from Prometheus discovery, not
+just down (a real outage fires `KubeAPIInstanceUnreachable` instead; tested).
+Usually the scrape config broke.
+
+| Check | If it fails |
+|---|---|
+| `kubectl get endpoints kubernetes -n default` | Empty → API server problem, see above. |
+| Prometheus UI → Status → Targets, filter `apiserver` | Missing → check the last Flux change to kube-prometheus-stack values; revert. |
 
 ## Node procedure
 
