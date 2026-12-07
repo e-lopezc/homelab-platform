@@ -226,19 +226,14 @@ spec:
               group_by: [alertname, namespace]
 
             # Pages: the cluster is broken, or alerting itself silently is.
+            # API server: KubeAPIDown is absent(up{job="apiserver"}) and only fires if the target
+            # leaves discovery. Discovery runs through the API server, so in an outage the target
+            # stays with up=0 and KubeAPIDown is silent (tested 2026-12-07: k3s stopped 12m, it
+            # never fired). KubeAPIInstanceUnreachable (up == 0, 15m) is the one that pages; with
+            # a single server, one instance unreachable means the API is down.
             - receiver: ntfy-high
               matchers:
-                - alertname =~ "KubeNodeNotReady|KubeletDown|KubeAPIDown|PrometheusBadConfig|PrometheusRuleFailures|AlertmanagerFailedReload"
-              group_by: [alertname, namespace]
-
-            # API server down. KubeAPIDown is absent(up{job="apiserver"}): it fires only if the
-            # target leaves discovery. Discovery runs through the API server, so in an outage
-            # the last target list is kept with up=0 and KubeAPIDown stays silent. TargetDown
-            # (up == 0, 10m) is what actually fires, so page on it for this job only.
-            - receiver: ntfy-high
-              matchers:
-                - alertname = "TargetDown"
-                - job = "apiserver"
+                - alertname =~ "KubeNodeNotReady|KubeletDown|KubeAPIDown|KubeAPIInstanceUnreachable|PrometheusBadConfig|PrometheusRuleFailures|AlertmanagerFailedReload"
               group_by: [alertname, namespace]
 
             # Disk, two tiers: critical (<10% free + full within 4h, or <3%) pages; warning
