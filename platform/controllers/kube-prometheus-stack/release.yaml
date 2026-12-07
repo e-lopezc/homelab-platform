@@ -231,6 +231,16 @@ spec:
                 - alertname =~ "KubeNodeNotReady|KubeletDown|KubeAPIDown|PrometheusBadConfig|PrometheusRuleFailures|AlertmanagerFailedReload"
               group_by: [alertname, namespace]
 
+            # API server down. KubeAPIDown is absent(up{job="apiserver"}): it fires only if the
+            # target leaves discovery. Discovery runs through the API server, so in an outage
+            # the last target list is kept with up=0 and KubeAPIDown stays silent. TargetDown
+            # (up == 0, 10m) is what actually fires, so page on it for this job only.
+            - receiver: ntfy-high
+              matchers:
+                - alertname = "TargetDown"
+                - job = "apiserver"
+              group_by: [alertname, namespace]
+
             # Disk, two tiers: critical (<10% free + full within 4h, or <3%) pages; warning
             # (<15% + full within 24h, or <5%) notifies, a day's lead time to act calmly.
             # The chart's inhibit rule mutes the warning once the critical fires.
