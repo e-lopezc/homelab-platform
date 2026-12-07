@@ -25,6 +25,20 @@ caught by the dead-man instead. Cordoned nodes don't fire, so drain before maint
 
 → [Node procedure](#node-procedure)
 
+## KubeletDown
+
+**Means:** Prometheus has scraped **no** kubelet for 15 min. One node down doesn't
+fire this (that's `KubeNodeNotReady`). All nodes down takes Prometheus with them
+(that's the dead-man). So the nodes are usually fine and the scrape path is broken.
+
+| Check | If it fails |
+|---|---|
+| `kubectl get nodes` | Any `NotReady` → [Node procedure](#node-procedure). |
+| Prometheus UI → Status → Targets, filter `kubelet` | Error text names the cause: `401/403` → scrape auth/RBAC; `x509` → kubelet serving cert; timeout → network path to `:10250`. |
+| Last change: `flux get kustomizations`, k3s version on nodes | Started after a k3s upgrade or Flux change → revert that change. |
+
+**Done when:** kubelet targets are `UP` and the alert resolves.
+
 ## Node procedure
 
 Used by the dead-man entry and `KubeNodeNotReady`: the VM is running but the
