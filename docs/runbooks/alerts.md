@@ -70,6 +70,32 @@ Usually the scrape config broke.
 | `kubectl get endpoints kubernetes -n default` | Empty → API server problem, see above. |
 | Prometheus UI → Status → Targets, filter `apiserver` | Missing → check the last Flux change to kube-prometheus-stack values; revert. |
 
+## Config broke after a merge
+
+Covers `PrometheusBadConfig`, `AlertmanagerFailedReload` (10 min) and
+`PrometheusRuleFailures` (15 min).
+
+**Means:** Prometheus or Alertmanager rejected new config, or a rule errors on
+every evaluation. Nothing is down: both keep running on the **last good config**.
+It still pages because the change you merged isn't active (a new rule or route
+isn't protecting you), and a pod restart won't start with a bad config at all.
+
+| Check | If it fails |
+|---|---|
+| `flux get hr -n monitoring`, `git log --oneline -5 origin/main -- platform/` | A merge shortly before the alert started → that's the suspect. |
+| `kubectl -n monitoring logs <pod> -c prometheus` (or `-c alertmanager`) `\| grep -iE 'error\|fail' \| tail` | The error names the bad field or file. |
+| Prometheus UI → Status → Rule health | `PrometheusRuleFailures`: the failing rule shows its error. Can start without a merge, when new data breaks a query (for example, many-to-many matching). |
+
+**Fix:** `git revert` the merge and open a PR. Don't edit live config; Flux puts it back.
+
+**Quiet path (no alert fires):** the Prometheus Operator validates config before
+it reaches the pods, so a bad rule or route is often rejected earlier. Check
+`flux get hr -n monitoring` (not `Ready`) and `kubectl -n monitoring describe
+alertmanager,prometheus` (`Reconciled=False`, with the reason).
+
+**Done when:** the alert resolves and the merged change appears in Prometheus
+UI → Status → Configuration (or Alertmanager UI → Status).
+
 ## Node procedure
 
 Used by the dead-man entry and `KubeNodeNotReady`: the VM is running but the
