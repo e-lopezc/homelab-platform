@@ -1,116 +1,134 @@
 # Alert runbooks
 
-## Dead-man: no heartbeat from the cluster (healthchecks.io)
+One entry per paging alert. Every entry: **Impact**, checks in order (stop at the
+first failure), **Done when**. Design reasoning lives in the ADRs, not here.
 
-**Means:** no Watchdog heartbeat for ~10 min. The cluster can't report its own
-death, so this fires from outside when the host, a VM, or the monitoring stack is down.
+| Alert | Entry |
+|---|---|
+| No heartbeat (healthchecks.io) | [Dead-man](#dead-man) |
+| `KubeNodeNotReady` | [KubeNodeNotReady](#kubenodenotready) |
+| `KubeletDown` | [KubeletDown](#kubeletdown) |
+| `KubeAPIInstanceUnreachable` | [KubeAPIInstanceUnreachable](#kubeapiinstanceunreachable) |
+| `KubeAPIDown` | [KubeAPIDown](#kubeapidown) |
+| `PrometheusBadConfig`, `AlertmanagerFailedReload`, `PrometheusRuleFailures` | [Config broke after a merge](#config-broke-after-a-merge) |
+| `NodeFilesystemSpaceFillingUp`, `NodeFilesystemAlmostOutOfSpace` | [Disk critical](#disk-critical) |
 
-**Check in order, stop at the first failure:**
+**Placeholders:** `<server>`, `<node>`: `kubectl get nodes -o wide`, or the local
+Ansible inventory when the API is down. `<vmid>`: `qm list` on the Proxmox host.
+`<pod>`: `kubectl -n monitoring get pods`.
+
+## Dead-man
+
+**Impact:** no Watchdog heartbeat for ~10 min. The host, a VM, or the monitoring
+stack is down, and the cluster can't alert you about it.
 
 | Check | If it fails |
 |---|---|
-| Home internet up? | ISP outage; cluster may be fine. Wait, confirm on healthchecks.io. |
-| Proxmox host up, `qm list` all `running`? | Power on host (VMs have `onboot`) or `qm start <vmid>`. |
-| `kubectl get nodes` | Any `NotReady` → `kubectl describe node <node>` (Conditions), then [Node procedure](#node-procedure). |
-| `kubectl -n monitoring get pods -o wide` | Prometheus/Alertmanager not `Running` → `kubectl -n monitoring describe pod <pod>`, `kubectl -n monitoring logs <pod> -c <container>`. Alertmanager stays stuck on a dead node until it returns. |
-| All pass | Delivery broken → `kubectl -n monitoring logs alertmanager-kube-prometheus-stack-alertmanager-0 -c alertmanager \| grep -i webhook`, then check the healthchecks.io dashboard. |
+| Home internet up? | ISP outage; the cluster may be fine. Wait, confirm on healthchecks.io. |
+| `qm list` on the Proxmox host: all `running`? | Host off → power it on (VMs auto-start). One VM stopped → `qm start <vmid>`. |
+| `kubectl get nodes` | Any `NotReady` → [Node procedure](#node-procedure). |
+| `kubectl -n monitoring get pods -o wide` | Prometheus or Alertmanager not `Running` → `kubectl -n monitoring describe pod <pod>`. |
+| All pass | Delivery broken → `kubectl -n monitoring logs alertmanager-kube-prometheus-stack-alertmanager-0 -c alertmanager \| grep -i webhook`. |
 
-**Done when:** healthchecks.io is "up" and ntfy sends the recovery.
+**Done when:** healthchecks.io shows "up" and ntfy sends the recovery.
 
 ## KubeNodeNotReady
 
-**Means:** a node has been `NotReady` for 15 min while the monitoring stack is
-still up: the VM runs, but the node stopped reporting. A whole VM dying is
-caught by the dead-man instead. Cordoned nodes don't fire, so drain before maintenance.
+**Impact:** one node has been `NotReady` for 15 min. Its pods are stuck or
+rescheduling. (Cordoned nodes don't fire: drain before maintenance.)
 
 → [Node procedure](#node-procedure)
 
 ## KubeletDown
 
-**Means:** Prometheus has scraped **no** kubelet for 15 min. One node down doesn't
-fire this (that's `KubeNodeNotReady`). All nodes down takes Prometheus with them
-(that's the dead-man). So the nodes are usually fine and the scrape path is broken.
+**Impact:** Prometheus can't scrape **any** kubelet for 15 min, so node and pod
+metrics are missing. Usually the nodes are fine and the scrape path is broken.
 
 | Check | If it fails |
 |---|---|
-| `curl -k https://<server>:6443/ping` | No `pong` → it's an API outage (agents return `401`); follow [KubeAPIInstanceUnreachable](#kubeapiinstanceunreachable). |
+| `curl -k https://<server>:6443/ping` | No `pong` → API outage → [KubeAPIInstanceUnreachable](#kubeapiinstanceunreachable). |
 | `kubectl get nodes` | Any `NotReady` → [Node procedure](#node-procedure). |
-| Prometheus UI → Status → Targets, filter `kubelet` | Error text names the cause: `401/403` → scrape auth/RBAC; `x509` → kubelet serving cert; timeout → network path to `:10250`. |
-| Last change: `flux get kustomizations`, k3s version on nodes | Started after a k3s upgrade or Flux change → revert that change. |
+| Prometheus UI → Status → Targets, filter `kubelet` | `401/403` → scrape auth. `x509` → kubelet cert. Timeout → network to `:10250`. |
+| `flux get kustomizations`, k3s version on nodes | Started after a k3s upgrade or a merge → revert it. |
 
 **Done when:** kubelet targets are `UP` and the alert resolves.
 
 ## KubeAPIInstanceUnreachable
 
-**Means:** Prometheus can't reach the API server for 15 min. One server, so the
-API is down: no `kubectl`, no Flux. Running pods keep running.
+**Impact:** the API server has been down for 15 min. No `kubectl`, no Flux.
+Running pods keep running.
 
-**On the server (`ssh ubuntu@<server>`), in order:**
+On the server (`ssh ubuntu@<server>`):
 
 | Check | If it fails |
 |---|---|
-| `systemctl status k3s` | Stopped → `journalctl -u k3s --since "30 min ago"` for the reason, then `sudo systemctl start k3s`. |
-| `df -h /`, `free -m` | Disk or memory exhausted → [Node procedure](#node-procedure) rows 2–3. |
-| VM not reachable at all | `qm status <vmid>` on the Proxmox host; `qm start <vmid>`. |
+| `systemctl status k3s` | Stopped → `journalctl -u k3s --since "30 min ago"`, then `sudo systemctl start k3s`. |
+| `df -h /`, `free -m` | Disk or memory full → [Node procedure](#node-procedure), disk and memory checks. |
+| SSH fails | `qm status <vmid>` on the Proxmox host → `qm start <vmid>`. |
 
-**After recovery:** Flux controllers, kube-state-metrics and cert-manager
-crash-loop for up to ~6 min (they lost their leases). Expected; wait, don't restart them.
-`KubeletDown` may also have fired: agents answer Prometheus `401` while the API is down.
+**After recovery:** Flux, kube-state-metrics and cert-manager crash-loop for up
+to ~6 min. Expected: wait, don't restart them. `KubeletDown` may also have fired.
 
-**Done when:** `kubectl get nodes` works, `flux get kustomizations` all `Ready`.
+**Done when:** `kubectl get nodes` works and `flux get kustomizations` are all `Ready`.
 
 ## KubeAPIDown
 
-**Means:** the API server target is **gone** from Prometheus discovery, not
-just down (a real outage fires `KubeAPIInstanceUnreachable` instead; tested).
-Usually the scrape config broke.
+**Impact:** the API server target has vanished from Prometheus, so API outages
+can't be detected. The API itself is usually fine; the scrape config broke.
 
 | Check | If it fails |
 |---|---|
-| `kubectl get endpoints kubernetes -n default` | Empty → API server problem, see above. |
-| Prometheus UI → Status → Targets, filter `apiserver` | Missing → check the last Flux change to kube-prometheus-stack values; revert. |
+| `kubectl get endpoints kubernetes -n default` | Empty → real API problem → [KubeAPIInstanceUnreachable](#kubeapiinstanceunreachable). |
+| Prometheus UI → Status → Targets, filter `apiserver` | Missing → revert the last merge to kube-prometheus-stack values. |
+
+**Done when:** the `apiserver` target is `UP` and the alert resolves.
 
 ## Config broke after a merge
 
-Covers `PrometheusBadConfig`, `AlertmanagerFailedReload` (10 min) and
-`PrometheusRuleFailures` (15 min).
-
-**Means:** Prometheus or Alertmanager rejected new config, or a rule errors on
-every evaluation. Nothing is down: both keep running on the **last good config**.
-It still pages because the change you merged isn't active (a new rule or route
-isn't protecting you), and a pod restart won't start with a bad config at all.
+**Impact:** your last change isn't live; monitoring runs on the previous config.
+A Prometheus or Alertmanager restart will fail until this is fixed.
 
 | Check | If it fails |
 |---|---|
-| `flux get hr -n monitoring`, `git log --oneline -5 origin/main -- platform/` | A merge shortly before the alert started → that's the suspect. |
-| `kubectl -n monitoring logs <pod> -c prometheus` (or `-c alertmanager`) `\| grep -iE 'error\|fail' \| tail` | The error names the bad field or file. |
-| Prometheus UI → Status → Rule health | `PrometheusRuleFailures`: the failing rule shows its error. Can start without a merge, when new data breaks a query (for example, many-to-many matching). |
+| `git log --oneline -5 origin/main -- platform/` | Merge just before the alert → `git revert` it, open a PR. Don't edit live config: Flux puts it back. |
+| `kubectl -n monitoring logs <pod> -c prometheus \| grep -iE 'error\|fail'` | The error names the bad field. Use `-c alertmanager` for Alertmanager. |
+| Prometheus UI → Status → Rule health | `PrometheusRuleFailures` only: the failing rule shows its error. |
 
-**Fix:** `git revert` the merge and open a PR. Don't edit live config; Flux puts it back.
+**Done when:** the alert resolves.
 
-**Quiet path (no alert fires):** the Prometheus Operator validates config before
-it reaches the pods, so a bad rule or route is often rejected earlier. Check
-`flux get hr -n monitoring` (not `Ready`) and `kubectl -n monitoring describe
-alertmanager,prometheus` (`Reconciled=False`, with the reason).
+## Disk critical
 
-**Done when:** the alert resolves and the merged change appears in Prometheus
-UI → Status → Configuration (or Alertmanager UI → Status).
+**Impact:** a node's disk is nearly full. Below 10% free the kubelet starts
+evicting pods; at 0%, Prometheus or Loki stop writing.
+
+Find the node from the alert's `instance` label, then
+`kubectl get nodes -L homelab.local/observability` shows what it holds.
+On the node (`ssh ubuntu@<node>`):
+
+| Check | If it fails |
+|---|---|
+| `sudo du -sh /var/lib/rancher/k3s/storage/*` | Prometheus big (`metrics` node) → it should cap itself at `retentionSize`; check `prometheus` logs for compaction errors. Loki big (`logs` node) → a log flood (no size cap); find the noisy namespace in Grafana → Explore. |
+| `sudo du -xh -d1 /var/lib/rancher/k3s \| sort -h` | Images big → `sudo k3s crictl rmi --prune`. |
+| `journalctl --disk-usage` | Journal big → `sudo journalctl --vacuum-size=500M`. |
+
+**Don't** delete files inside a volume's directory: Prometheus and Loki can corrupt.
+
+**Done when:** free space is above 15% and the alert resolves.
 
 ## Node procedure
 
-Used by the dead-man entry and `KubeNodeNotReady`: the VM is running but the
-node isn't reporting. Service is `k3s` on the server, `k3s-agent` on agents.
+**Used by:** Dead-man and `KubeNodeNotReady`: the VM runs, but the node isn't
+reporting. The service is `k3s` on the server and `k3s-agent` on agents.
 
-**On the node (`ssh ubuntu@<node>`), in order:**
+On the node (`ssh ubuntu@<node>`):
 
 | Check | If it fails |
 |---|---|
-| `systemctl status k3s-agent` | Stopped or crash-looping → `journalctl -u k3s-agent --since "30 min ago"` for the reason. Don't restart yet. |
-| `df -h /` | Disk full → `sudo du -xh -d1 /var/lib/rancher/k3s \| sort -h` (PVCs live under `storage/`, images under `agent/`). |
-| `free -m`, `journalctl -k \| grep -i oom` | Memory exhausted → the OOM line names the process; check its pod's limits. |
-| `curl -k https://<server>:6443/ping` | No `pong` → API server unreachable; if the server is down, `KubeAPIDown` fires too. |
+| `systemctl status k3s-agent` | Stopped or crash-looping → `journalctl -u k3s-agent --since "30 min ago"`. Don't restart yet. |
+| `df -h /` | Disk full → [Disk critical](#disk-critical). |
+| `free -m`, `journalctl -k \| grep -i oom` | Memory full → the OOM line names the process; check its pod's limits. |
+| `curl -k https://<server>:6443/ping` | No `pong` → [KubeAPIInstanceUnreachable](#kubeapiinstanceunreachable). |
 
-**Fix:** clear the cause, then `sudo systemctl restart k3s-agent`.
-No cause found → `sudo reboot` the VM.
+**Fix:** clear the cause, then `sudo systemctl restart k3s-agent`. No cause found → `sudo reboot`.
 
 **Done when:** `kubectl get nodes` shows `Ready` and the alert resolves.
