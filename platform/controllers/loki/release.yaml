@@ -104,10 +104,25 @@ spec:
               prefix: index_
               period: 24h
       # 7d retention, enforced by the compactor. Without retention_enabled, retention_period
-      # is ignored and chunks are kept forever. Unlike Prometheus there is no size cap, so a
-      # noisy pod can still fill agent-1's disk inside the 7d window. The node disk alert covers that.
+      # is ignored and chunks are kept forever.
       compactor:
         retention_enabled: true
         delete_request_store: filesystem
+      # Loki has no size-based retention, so the disk cap is ingest rate x retention.
+      # At the 4MB/s default a noisy pod fills the logs node in hours, faster than the
+      # disk alert can page, and a full disk evicts every pod on the node.
+      # 0.016MB/s (16.8KB/s) x 7d ~= 9.4GiB worst case (before compression), inside the logs
+      # node's free disk (the PVC size isn't enforced on local-path).
+      # Measured ingest is ~240B/s average, ~350B/s busiest hour: ~48x headroom.
+      # Over the limit, Loki rejects the push and those logs are lost.
       limits_config:
         retention_period: 168h
+        ingestion_rate_mb: 0.016
+        # Must cover the largest single push from Alloy: loki.write batch_size defaults
+        # to 1MiB of uncompressed lines, so 2MB leaves 2x headroom.
+        ingestion_burst_size_mb: 2
+        # Per stream (one container's logs), so a moderate flood from one pod is cut off
+        # without starving the others. A flood above ingestion_rate_mb trips the tenant-wide
+        # limit and rejects every push until it stops. Accepted: the disk can't fill either way.
+        per_stream_rate_limit: 8KB
+        per_stream_rate_limit_burst: 64KB

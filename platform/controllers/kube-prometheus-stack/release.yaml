@@ -222,7 +222,7 @@ spec:
             # notification title) is never empty when different alerts fire together.
             - receiver: ntfy-default
               matchers:
-                - alertname =~ "AlloyNotShippingLogs|AlloyConfigReloadFailed"
+                - alertname =~ "AlloyNotShippingLogs|AlloyConfigReloadFailed|LokiIngestRateLimited"
               group_by: [alertname, namespace]
 
             # Pages: the cluster is broken, or alerting itself silently is.
