@@ -167,6 +167,16 @@ spec:
             stage.label_drop {
               values = ["filename"]
             }
+            // Every 10h (observed; looks like the informer resync) cert-manager logs one error line
+            // per watched Secret: ~230 lines, ~170KB in one second. The update event is dropped and
+            // certificates stay Ready, so the lines carry no signal, but the burst trips Loki's
+            // per-stream limit and LokiIngestRateLimited. Count them under their own reason so
+            // the drop stays visible in loki_process_dropped_lines_total.
+            stage.match {
+              selector            = "{namespace=\"cert-manager\", container=\"cert-manager-controller\"} |= \"OnUpdate missing ObjectOld\""
+              action              = "drop"
+              drop_counter_reason = "cert_manager_resync_noise"
+            }
             forward_to = [loki.write.loki.receiver]
           }
 
