@@ -1,7 +1,8 @@
 # Phase 4 — Observability (walkthrough)
 
 > Concise record of what Phase 4 sets up and **where to change each part**. In progress:
-> kube-prometheus-stack and Grafana so far; Loki and OpenCost land in later sections.
+> kube-prometheus-stack and Grafana so far; Loki and Alloy land in a later section.
+> OpenCost was dropped (see the ADR in `ARCHITECTURE.md`).
 
 Everything below is applied by **Flux** from Git. The exception is the out-of-band step,
 which has to be done by hand before Flux reconciles.
