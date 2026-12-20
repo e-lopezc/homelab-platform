@@ -44,7 +44,7 @@ spec:
       # Stateless by design: no PVC, no nodeSelector. Dashboards and datasources are
       # provisioned from labelled ConfigMaps by the sidecar, so they live in Git. A restart
       # loses only what was clicked into the UI (users, API tokens, edits). The sidecar already searches ALL namespaces
-      # (chart default), so later Loki and OpenCost dashboards are picked up in place.
+      # (chart default), so dashboards committed in any namespace are picked up in place.
 
       # Same contract as whoami: the annotation has cert-manager issue grafana-tls from
       # the internal CA, and Traefik serves it.

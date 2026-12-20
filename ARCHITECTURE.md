@@ -41,8 +41,8 @@ deliberately shaped to mirror real production patterns.
 | **Ingress** | Traefik (ships with k3s) | Works out of the box; formalized via GitOps |
 | **TLS / PKI** | cert-manager, internal self-signed CA | LAN-only; no public domain needed |
 | **Secrets** | External Secrets Operator + self-hosted OpenBao | Mirrors a real ESO + cloud-secrets-manager setup, kept $0 |
-| **Observability** | kube-prometheus-stack + Loki + OpenCost | Metrics, logs, and on-prem cost/right-sizing |
-| **AIOps** | k8sgpt / HolmesGPT + self-hosted LLM (Ollama) | Plain-English troubleshooting and cost insight |
+| **Observability** | kube-prometheus-stack + Loki + Alloy | Metrics, logs, dashboards, and alerting |
+| **AIOps** | k8sgpt / HolmesGPT + self-hosted LLM (Ollama) | Plain-English troubleshooting and right-sizing hints |
 | **CI** *(planned)* | GitHub Actions | gitleaks scan, `terraform validate`, manifest lint |
 | **Registry** | GitHub Container Registry (`ghcr.io`) | Free for public images |
 
@@ -57,6 +57,16 @@ deliberately shaped to mirror real production patterns.
 > and values must be checked against the exact Rancher-repackaged chart k3s
 > ships — it silently drops unknown keys rather than rejecting them (see
 > `helmchartconfig.yaml`), unlike the upstream chart's schema-validated copy.
+
+> **ADR — No OpenCost:** dropped from Phase 4 before it was built. OpenCost
+> allocates a bill, and this cluster has none: on bare metal it prices CPU, RAM
+> and storage from built-in defaults or hand-set rates, so every dollar figure it
+> showed would be synthetic. It would also add a pod and scrape load to a
+> RAM-bound host for that output. The part worth keeping, right-sizing,
+> doesn't need it: request-vs-usage per namespace and node comes straight from
+> the Prometheus data already collected. Trade-off: no per-namespace cost view,
+> which only starts to matter once there is a real bill to split (cloud nodes,
+> or power cost per VM).
 
 ---
 
@@ -92,7 +102,7 @@ flowchart LR
     Flux --> Apps[Applications]
     OpenBao[(OpenBao · Proxmox LXC)] --> ESO[External Secrets]
     ESO -->|sync secrets| Apps
-    Telemetry[Prometheus · Loki · OpenCost] --> Agent[k8sgpt / HolmesGPT]
+    Telemetry[Prometheus · Loki] --> Agent[k8sgpt / HolmesGPT]
     LLM[(Ollama + small model<br/>Proxmox LXC)] --> Agent
 ```
 
@@ -104,7 +114,7 @@ flowchart LR
 4. Secret-bearing workloads use **ExternalSecret** resources; ESO fetches the real
    values from **OpenBao** (running outside the cluster).
 5. The **AIOps agent** reads telemetry and calls a **self-hosted LLM** to surface
-   issues, remediation hints, and cost/right-sizing insight.
+   issues, remediation hints, and right-sizing insight.
 
 > Stateful services that must survive a cluster rebuild — **OpenBao** and the
 > **LLM runtime** — run in Proxmox LXCs *outside* the cluster, mirroring how a
@@ -134,9 +144,9 @@ The repo is **public**, so nothing sensitive is ever committed:
 | **1 — Foundation** | Terraform + Ansible reproduce the cluster; destroy/rebuild verified |
 | **2 — GitOps** | `flux bootstrap`; Git becomes source of truth |
 | **3 — Platform services** | cert-manager (internal CA) + formalized Traefik ingress |
-| **4 — Observability** | kube-prometheus-stack + Loki + OpenCost; one real dashboard + alert |
+| **4 — Observability** | kube-prometheus-stack + Loki; one real dashboard + alert |
 | **5 — App + secrets** | Deploy a real app; stand up ESO + OpenBao; add a self-service "golden path" |
-| **6 — AIOps agent** | Self-hosted LLM + k8sgpt/HolmesGPT for troubleshooting & cost insight |
+| **6 — AIOps agent** | Self-hosted LLM + k8sgpt/HolmesGPT for troubleshooting & right-sizing insight |
 
 ---
 

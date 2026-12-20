@@ -23,7 +23,7 @@ real production patterns.
 | GitOps | Flux |
 | Ingress / TLS | Traefik + cert-manager (internal CA) |
 | Secrets | External Secrets Operator + OpenBao |
-| Observability | kube-prometheus-stack + Loki + OpenCost |
+| Observability | kube-prometheus-stack + Loki + Alloy |
 | AIOps | k8sgpt / HolmesGPT + self-hosted LLM (Ollama) |
 
 ## How it works
